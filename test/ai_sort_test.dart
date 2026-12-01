@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:game_translator_v2/services/ai_provider.dart';
 import 'package:game_translator_v2/services/ai_sort.dart';
 import 'package:game_translator_v2/services/detector.dart';
 import 'package:http/http.dart' as http;
@@ -76,7 +77,10 @@ void main() {
       return http.Response(body, 200);
     });
     final result = await AiSortService.sortItems(
-      apiKey: 'TEST_KEY',
+      provider: const AiProvider.gemini(
+        apiKey: 'TEST_KEY',
+        model: 'gemini-3.5-flash-lite',
+      ),
       items: [
         _item(1, 'Hello, traveler.'),
         _item(2, 'BGM_Title'),
@@ -88,9 +92,42 @@ void main() {
     expect(result.nonDialogIds, [2]);
   });
 
+  test('sortItems dengan mock AI lain: jawaban choices[0]', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, contains('chat/completions'));
+      return http.Response(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {'content': '{"dialog": [1]}'},
+            },
+          ],
+        }),
+        200,
+      );
+    });
+    final result = await AiSortService.sortItems(
+      provider: const AiProvider.openAi(
+        apiKey: 'KEY',
+        model: 'llama-3.3-70b-versatile',
+        baseUrl: 'https://api.groq.com/openai/v1',
+      ),
+      items: [_item(1, 'Hello, traveler.'), _item(2, 'BGM_Title')],
+      client: client,
+    );
+    expect(result.dialogIds, [1]);
+    expect(result.nonDialogIds, [2]);
+  });
+
   test('sortItems tanpa API key -> AiSortError yang jelas', () async {
     expect(
-      () => AiSortService.sortItems(apiKey: '', items: [_item(1, 'Hi there.')]),
+      () => AiSortService.sortItems(
+        provider: const AiProvider.gemini(
+          apiKey: '',
+          model: 'gemini-3.5-flash-lite',
+        ),
+        items: [_item(1, 'Hi there.')],
+      ),
       throwsA(isA<AiSortError>()),
     );
   });
@@ -99,7 +136,10 @@ void main() {
     final client = MockClient((_) async => http.Response('{}', 429));
     expect(
       () => AiSortService.sortItems(
-        apiKey: 'TEST_KEY',
+        provider: const AiProvider.gemini(
+          apiKey: 'TEST_KEY',
+          model: 'gemini-3.5-flash-lite',
+        ),
         items: [_item(1, 'Hi there.')],
         client: client,
       ),

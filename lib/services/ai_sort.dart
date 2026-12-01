@@ -1,7 +1,7 @@
-// Pemilah dialog dengan AI Gemini (gratis, Google AI Studio).
+// Pemilah dialog dengan AI (Gemini atau AI lain lewat AiProvider).
 //
 // Tahap 2 dari alur Dialog Extractor: kandidat dari Detector dikirim ke
-// Gemini, dan Gemini yang menjawab mana yang dialog beneran.
+// AI, dan AI yang menjawab mana yang dialog beneran.
 //
 // Hemat kuota: kandidat dikirim BATCH (default 50 item per request),
 // bukan 1 request per dialog. Free tier Gemini tetap berlimit
@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'ai_provider.dart';
 import 'detector.dart';
 
 class AiSortError implements Exception {
@@ -47,9 +48,6 @@ class AiSortService {
   // (sejak 24 Nov 2026 panggilannya 404). Pengganti resmi tier lite.
   static const String defaultModel = 'gemini-3.5-flash-lite';
   static const int defaultBatchSize = 50;
-
-  static const String _baseUrl =
-      'https://generativelanguage.googleapis.com/v1beta/models';
 
   /// Prompt untuk satu batch. Instruksi dibuat eksplisit supaya AI
   /// mengembalikan JSON saja, dan tidak mengubah / menerjemahkan teks.
@@ -136,97 +134,40 @@ $lines
     return text;
   }
 
-  /// Pilah semua [items] dengan Gemini, per batch.
+  /// Pilah semua [items] dengan AI ([provider]), per batch.
   ///
   /// [onProgress] dipanggil tiap batch selesai (selesai, total).
   /// [client] hanya untuk tes (mock); di aplikasi biarkan null.
   static Future<AiSortResult> sortItems({
-    required String apiKey,
+    required AiProvider provider,
     required List<DetectedItem> items,
-    String model = defaultModel,
     int batchSize = defaultBatchSize,
     String? gameHint,
     void Function(int done, int total)? onProgress,
     http.Client? client,
   }) async {
-    if (apiKey.trim().isEmpty) {
-      throw AiSortError(
-        'API key Gemini belum diisi. Isi dulu di Langkah 2 '
-        '(gratis, dari Google AI Studio), atau lanjut manual: '
-        'export draft lalu kirim ke AI chat di luar APK.',
-      );
-    }
     if (items.isEmpty) {
       return AiSortResult(dialogIds: [], nonDialogIds: []);
     }
-    final httpClient = client ?? http.Client();
-    final closeClient = client == null;
     final dialogIds = <int>[];
     final rawResponses = <String>[];
-    try {
-      for (var start = 0; start < items.length; start += batchSize) {
-        final end = (start + batchSize).clamp(0, items.length);
-        final batch = items.sublist(start, end);
-        final prompt = buildPrompt(batch, gameHint: gameHint);
-        final uri = Uri.parse(
-          '$_baseUrl/$model:generateContent?key=${apiKey.trim()}',
+    for (var start = 0; start < items.length; start += batchSize) {
+      final end = (start + batchSize).clamp(0, items.length);
+      final batch = items.sublist(start, end);
+      final prompt = buildPrompt(batch, gameHint: gameHint);
+      late final String answer;
+      try {
+        answer = await provider.generateText(
+          prompt,
+          temperature: 0.0,
+          client: client,
         );
-        http.Response response;
-        try {
-          response = await httpClient.post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {'text': prompt},
-                  ],
-                },
-              ],
-              'generationConfig': {
-                'temperature': 0.0,
-                'responseMimeType': 'application/json',
-              },
-            }),
-          );
-        } on Exception catch (e) {
-          throw AiSortError(
-            'Tidak bisa menghubungi Gemini ($e). Periksa internet, lalu coba lagi atau lanjut manual.',
-          );
-        }
-        if (response.statusCode == 400 || response.statusCode == 403) {
-          throw AiSortError(
-            'API key Gemini ditolak (HTTP ${response.statusCode}). '
-            'Periksa key-nya di Google AI Studio, lalu simpan ulang.',
-          );
-        }
-        if (response.statusCode == 429) {
-          throw AiSortError(
-            'Kuota gratis Gemini habis untuk hari ini (HTTP 429). '
-            'Coba lagi besok, atau lanjut manual tanpa AI.',
-          );
-        }
-        if (response.statusCode == 404) {
-          throw AiSortError(
-            'Model Gemini $model tidak ditemukan (HTTP 404). '
-            'Google sudah memensiunkan model ini — update aplikasi '
-            'ke versi terbaru yang memakai model penggantinya.',
-          );
-        }
-        if (response.statusCode != 200) {
-          throw AiSortError(
-            'Gemini mengembalikan HTTP ${response.statusCode}. '
-            'Coba lagi sebentar lagi.',
-          );
-        }
-        final answer = _extractAnswerText(response.body);
-        rawResponses.add(answer);
-        dialogIds.addAll(parseDialogIds(answer));
-        onProgress?.call(end, items.length);
+      } on AiProviderError catch (e) {
+        throw AiSortError(e.message);
       }
-    } finally {
-      if (closeClient) httpClient.close();
+      rawResponses.add(answer);
+      dialogIds.addAll(parseDialogIds(answer));
+      onProgress?.call(end, items.length);
     }
     final dialogSet = dialogIds.toSet();
     final nonDialogIds = items
@@ -238,25 +179,5 @@ $lines
       nonDialogIds: nonDialogIds,
       rawResponse: rawResponses.join('\n'),
     );
-  }
-
-  /// Ambil teks jawaban dari body generateContent.
-  static String _extractAnswerText(String body) {
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(body);
-    } on FormatException {
-      throw AiSortError('Jawaban Gemini tidak bisa dibaca.');
-    }
-    try {
-      final candidates = decoded['candidates'] as List;
-      final content = candidates.first['content'] as Map;
-      final parts = content['parts'] as List;
-      final text = parts.first['text'];
-      if (text is String && text.isNotEmpty) return text;
-    } on Exception {
-      // Jatuh ke error di bawah.
-    }
-    throw AiSortError('Jawaban Gemini kosong / formatnya tidak dikenal.');
   }
 }

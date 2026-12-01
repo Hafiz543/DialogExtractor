@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'services/ai_exchange.dart';
 import 'services/ai_models.dart';
+import 'services/ai_provider.dart';
 import 'services/ai_sort.dart';
 import 'services/detector.dart';
 import 'services/exporter.dart';
@@ -19,6 +20,11 @@ import 'services/zip_service.dart';
 
 const String _apiKeyPref = 'gemini_api_key';
 const String _modelPref = 'gemini_model';
+const String _providerPref = 'ai_provider'; // 'gemini' | 'openai'
+const String _openAiPresetPref = 'openai_preset';
+const String _openAiBaseUrlPref = 'openai_base_url';
+const String _openAiKeyPref = 'openai_api_key';
+const String _openAiModelPref = 'openai_model';
 
 String _mimeTypeFor(String fileName) {
   switch (fileName.toLowerCase().split('.').last) {
@@ -100,6 +106,33 @@ class _HomePageState extends State<HomePage> {
   List<String> _availableModels = AiModels.presetModels;
   bool _loadingModels = false;
 
+  // Penyedia AI: 'gemini' atau 'openai' (AI lain OpenAI-compatible).
+  String _provider = 'gemini';
+
+  // Pengaturan AI lain (Groq, OpenRouter, DeepSeek, ChatGPT, ...).
+  final TextEditingController _openAiBaseUrlController =
+      TextEditingController();
+  final TextEditingController _openAiKeyController = TextEditingController();
+  final TextEditingController _openAiModelController =
+      TextEditingController();
+  String _openAiPreset = AiProvider.openAiPresets.first.label;
+  String _openAiBaseUrl = AiProvider.openAiPresets.first.baseUrl;
+  String _openAiKey = '';
+  String _openAiModel = AiProvider.openAiPresets.first.exampleModel;
+  List<String> _openAiModels = [];
+
+  /// Penyedia AI yang sedang dipilih (dipakai pilah + terjemah).
+  AiProvider get _currentProvider {
+    if (_provider == 'openai') {
+      return AiProvider.openAi(
+        apiKey: _openAiKey,
+        model: _openAiModel,
+        baseUrl: _openAiBaseUrl,
+      );
+    }
+    return AiProvider.gemini(apiKey: _apiKey, model: _model);
+  }
+
   List<DetectedItem> get _draftItems =>
       _items.where((item) => _dialogIds.contains(item.id)).toList();
 
@@ -110,6 +143,91 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _loadApiKey();
     _loadModel();
+    _loadProviderSettings();
+  }
+
+  Future<void> _loadProviderSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final provider = prefs.getString(_providerPref) ?? 'gemini';
+    final preset =
+        prefs.getString(_openAiPresetPref) ??
+        AiProvider.openAiPresets.first.label;
+    final baseUrl =
+        prefs.getString(_openAiBaseUrlPref) ??
+        AiProvider.openAiPresets.first.baseUrl;
+    final key = prefs.getString(_openAiKeyPref) ?? '';
+    final model =
+        prefs.getString(_openAiModelPref) ??
+        AiProvider.openAiPresets.first.exampleModel;
+    if (!mounted) return;
+    setState(() {
+      _provider = provider;
+      _openAiPreset = preset;
+      _openAiBaseUrl = baseUrl;
+      _openAiKey = key;
+      _openAiModel = model;
+      _openAiBaseUrlController.text = baseUrl;
+      _openAiKeyController.text = key;
+      _openAiModelController.text = model;
+    });
+  }
+
+  Future<void> _saveProvider(String provider) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_providerPref, provider);
+    if (!mounted) return;
+    setState(() {
+      _provider = provider;
+      _error = null;
+      _status = provider == 'openai'
+          ? 'Penyedia AI: AI lain (OpenAI-compatible). Isi key dan modelnya di bawah.'
+          : 'Penyedia AI: Gemini.';
+    });
+  }
+
+  Future<void> _saveOpenAiPreset(String presetLabel) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_openAiPresetPref, presetLabel);
+    final preset = AiProvider.openAiPresets
+        .where((p) => p.label == presetLabel)
+        .firstOrNull;
+    if (!mounted) return;
+    setState(() {
+      _openAiPreset = presetLabel;
+      if (preset != null) {
+        _openAiBaseUrl = preset.baseUrl;
+        _openAiModel = preset.exampleModel;
+        _openAiBaseUrlController.text = preset.baseUrl;
+        _openAiModelController.text = preset.exampleModel;
+        prefs.setString(_openAiBaseUrlPref, preset.baseUrl);
+        prefs.setString(_openAiModelPref, preset.exampleModel);
+      }
+      _openAiModels = [];
+    });
+  }
+
+  Future<void> _saveOpenAiBaseUrl(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_openAiBaseUrlPref, value.trim());
+    if (!mounted) return;
+    setState(() => _openAiBaseUrl = value.trim());
+  }
+
+  Future<void> _saveOpenAiKey(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_openAiKeyPref, value.trim());
+    if (!mounted) return;
+    setState(() => _openAiKey = value.trim());
+  }
+
+  Future<void> _saveOpenAiModel(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_openAiModelPref, value.trim());
+    if (!mounted) return;
+    setState(() {
+      _openAiModel = value.trim();
+      _openAiModelController.text = value.trim();
+    });
   }
 
   Future<void> _loadModel() async {
@@ -137,9 +255,17 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  /// Muat daftar model yang bisa dipakai key ini langsung dari Google.
+  /// Muat daftar model yang bisa dipakai key ini dari penyedia yang
+  /// sedang dipilih (Google untuk Gemini, GET /models untuk AI lain).
   Future<void> _loadModelsFromApi() async {
-    if (_apiKey.trim().isEmpty) {
+    if (_provider == 'openai') {
+      if (_openAiKey.trim().isEmpty) {
+        setState(
+          () => _error = 'Isi API key AI lain dulu, baru muat daftar model.',
+        );
+        return;
+      }
+    } else if (_apiKey.trim().isEmpty) {
       setState(() => _error = 'Isi API key Gemini dulu, baru muat daftar model.');
       return;
     }
@@ -148,14 +274,26 @@ class _HomePageState extends State<HomePage> {
       _error = null;
     });
     try {
-      final models = await AiModels.fetchAvailable(apiKey: _apiKey);
+      final models = _provider == 'openai'
+          ? await AiModels.fetchOpenAiModels(
+              baseUrl: _openAiBaseUrl,
+              apiKey: _openAiKey,
+            )
+          : await AiModels.fetchAvailable(apiKey: _apiKey);
       if (!mounted) return;
       setState(() {
-        _availableModels = models.isEmpty ? AiModels.presetModels : models;
-        if (!_availableModels.contains(_model)) {
-          _availableModels = [..._availableModels, _model];
+        if (_provider == 'openai') {
+          _openAiModels = models;
+          _status = models.isEmpty
+              ? 'Server tidak mengembalikan daftar model.'
+              : '${models.length} model dimuat dari server AI.';
+        } else {
+          _availableModels = models.isEmpty ? AiModels.presetModels : models;
+          if (!_availableModels.contains(_model)) {
+            _availableModels = [..._availableModels, _model];
+          }
+          _status = '${_availableModels.length} model dimuat dari Google.';
         }
-        _status = '${_availableModels.length} model dimuat dari Google.';
       });
     } on AiModelsError catch (e) {
       if (!mounted) return;
@@ -197,6 +335,9 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _keyController.dispose();
     _modelController.dispose();
+    _openAiBaseUrlController.dispose();
+    _openAiKeyController.dispose();
+    _openAiModelController.dispose();
     super.dispose();
   }
 
@@ -274,16 +415,15 @@ class _HomePageState extends State<HomePage> {
       _busy = true;
       _error = null;
       _progress = 0;
-      _status = 'Memilah dengan Gemini ...';
+      _status = 'Memilah dengan ${_currentProvider.label} ...';
     });
     try {
       final hint = _items.any((item) => item.kind == 'rpgmaker')
           ? 'RPG Maker (event, kode 401 dialog, 102 pilihan)'
           : null;
       final result = await AiSortService.sortItems(
-        apiKey: _apiKey,
+        provider: _currentProvider,
         items: _items,
-        model: _model,
         gameHint: hint,
         onProgress: (done, total) {
           if (mounted) setState(() => _progress = done / total);
@@ -417,7 +557,7 @@ class _HomePageState extends State<HomePage> {
       _busy = true;
       _error = null;
       _progress = 0;
-      _status = 'Menerjemahkan dengan Gemini ...';
+      _status = 'Menerjemahkan dengan ${_currentProvider.label} ...';
     });
     try {
       final all = <int, String>{};
@@ -426,9 +566,8 @@ class _HomePageState extends State<HomePage> {
         final end = (start + batchSize).clamp(0, draft.length);
         final batch = draft.sublist(start, end);
         final translated = await Translator.translateBatch(
-          apiKey: _apiKey,
+          provider: _currentProvider,
           items: batch,
-          model: _model,
         );
         all.addAll(translated);
         if (mounted) setState(() => _progress = end / draft.length);
@@ -436,7 +575,7 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _translations = {..._translations, ...all};
         _busy = false;
-        _status = 'Selesai: ${all.length} dari ${draft.length} dialog diterjemahkan via Gemini.';
+        _status = 'Selesai: ${all.length} dari ${draft.length} dialog diterjemahkan via ${_currentProvider.label}.';
       });
     } on TranslatorError catch (e) {
       setState(() {
@@ -617,6 +756,183 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Pengaturan untuk penyedia Gemini (key + pilihan model).
+  List<Widget> _geminiSettings() {
+    return [
+      TextField(
+        controller: _keyController,
+        obscureText: true,
+        decoration: const InputDecoration(
+          labelText: 'API key Gemini (gratis, Google AI Studio)',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          ElevatedButton(
+            onPressed: _saveApiKey,
+            child: const Text('Simpan key'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              // `value` deprecated di Flutter ini; pakai initialValue
+              // + ValueKey supaya field ikut ke-reset tiap model berubah.
+              key: ValueKey(_model),
+              initialValue: _model,
+              decoration: const InputDecoration(
+                labelText: 'Model Gemini',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final m in _availableModels)
+                  DropdownMenuItem(value: m, child: Text(m)),
+              ],
+              onChanged: (value) {
+                if (value != null) _saveModel(value);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Muat daftar model dari Google',
+            onPressed: _loadingModels ? null : _loadModelsFromApi,
+            icon: _loadingModels
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _modelController,
+              decoration: const InputDecoration(
+                labelText: 'Model lain (ketik nama model apa saja)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            onPressed: _useCustomModel,
+            child: const Text('Pakai'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Model yang sama dipakai juga buat terjemah di Langkah 3. '
+        'Kalau satu model error 404 (dipensiunkan Google), ganti ke '
+        'model lain di sini atau ketik nama model baru.',
+        style: TextStyle(color: Colors.grey),
+      ),
+    ];
+  }
+
+  /// Pengaturan untuk AI lain (endpoint OpenAI-compatible).
+  List<Widget> _openAiSettings() {
+    final preset = AiProvider.openAiPresets
+        .where((p) => p.label == _openAiPreset)
+        .firstOrNull;
+    return [
+      DropdownButtonFormField<String>(
+        key: ValueKey(_openAiPreset),
+        initialValue: _openAiPreset,
+        decoration: const InputDecoration(
+          labelText: 'Layanan AI',
+          border: OutlineInputBorder(),
+        ),
+        items: [
+          for (final p in AiProvider.openAiPresets)
+            DropdownMenuItem(value: p.label, child: Text(p.label)),
+          const DropdownMenuItem(
+            value: 'Lainnya',
+            child: Text('Lainnya (isi alamat sendiri)'),
+          ),
+        ],
+        onChanged: (value) {
+          if (value != null) _saveOpenAiPreset(value);
+        },
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _openAiBaseUrlController,
+        decoration: const InputDecoration(
+          labelText: 'Alamat server (contoh: https://api.groq.com/openai/v1)',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: _saveOpenAiBaseUrl,
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _openAiKeyController,
+        obscureText: true,
+        decoration: const InputDecoration(
+          labelText: 'API key',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: _saveOpenAiKey,
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _openAiModelController,
+        decoration: const InputDecoration(
+          labelText: 'Model (contoh: llama-3.3-70b-versatile)',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: _saveOpenAiModel,
+      ),
+      if (_openAiModels.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          key: ValueKey(_openAiModel),
+          initialValue: _openAiModels.contains(_openAiModel)
+              ? _openAiModel
+              : null,
+          decoration: const InputDecoration(
+            labelText: 'Pilih dari daftar model server',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final m in _openAiModels)
+              DropdownMenuItem(value: m, child: Text(m)),
+          ],
+          onChanged: (value) {
+            if (value != null) _saveOpenAiModel(value);
+          },
+        ),
+      ],
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          ElevatedButton(
+            onPressed: _loadingModels ? null : _loadModelsFromApi,
+            child: const Text('Muat daftar model'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Text(
+        preset == null
+            ? 'Isi alamat server, key, dan nama model layanan AI lain yang menyediakan endpoint OpenAI-compatible.'
+            : '${preset.keyHint}. Model dan key yang sama dipakai juga buat terjemah di Langkah 3.',
+        style: const TextStyle(color: Colors.grey),
+      ),
+    ];
+  }
+
   Widget _stepSort() {
     return Card(
       child: Padding(
@@ -634,89 +950,34 @@ class _HomePageState extends State<HomePage> {
               '${_sorted ? ' — AI memilah ${_dialogIds.length} dialog.' : ' — belum dipilah.'}',
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _keyController,
-              obscureText: true,
+            DropdownButtonFormField<String>(
+              key: ValueKey(_provider),
+              initialValue: _provider,
               decoration: const InputDecoration(
-                labelText: 'API key Gemini (gratis, Google AI Studio)',
+                labelText: 'Penyedia AI',
                 border: OutlineInputBorder(),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                ElevatedButton(
-                  onPressed: _saveApiKey,
-                  child: const Text('Simpan key'),
+              items: const [
+                DropdownMenuItem(
+                  value: 'gemini',
+                  child: Text('Gemini (Google AI Studio, gratis)'),
                 ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: _busy ? null : _sortWithAi,
-                  child: const Text('Pilah dengan AI'),
+                DropdownMenuItem(
+                  value: 'openai',
+                  child: Text('AI lain (Groq, OpenRouter, DeepSeek, ChatGPT...)'),
                 ),
               ],
+              onChanged: (value) {
+                if (value != null) _saveProvider(value);
+              },
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    // `value` deprecated di Flutter ini; pakai initialValue
-                    // + ValueKey supaya field ikut ke-reset tiap model berubah.
-                    key: ValueKey(_model),
-                    initialValue: _model,
-                    decoration: const InputDecoration(
-                      labelText: 'Model Gemini',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final m in _availableModels)
-                        DropdownMenuItem(value: m, child: Text(m)),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) _saveModel(value);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: 'Muat daftar model dari Google',
-                  onPressed: _loadingModels ? null : _loadModelsFromApi,
-                  icon: _loadingModels
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _modelController,
-                    decoration: const InputDecoration(
-                      labelText: 'Model lain (ketik nama model apa saja)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: _useCustomModel,
-                  child: const Text('Pakai'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Model yang sama dipakai juga buat terjemah di Langkah 3. '
-              'Kalau satu model error 404 (dipensiunkan Google), ganti ke '
-              'model lain di sini atau ketik nama model baru.',
-              style: TextStyle(color: Colors.grey),
+            if (_provider == 'gemini') ..._geminiSettings(),
+            if (_provider == 'openai') ..._openAiSettings(),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _busy ? null : _sortWithAi,
+              child: const Text('Pilah dengan AI'),
             ),
             const SizedBox(height: 8),
             const Text(

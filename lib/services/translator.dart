@@ -1,4 +1,4 @@
-// Terjemah via Gemini (opsional) + perlindungan placeholder.
+// Terjemah via AI (Gemini atau AI lain) + perlindungan placeholder.
 //
 // Kode yang tidak boleh dirusak hasil terjemahan dilindungi dulu sebagai
 // token (@@0@@, @@1@@, ...) sebelum dikirim ke AI, lalu dipulihkan lagi:
@@ -8,6 +8,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'ai_provider.dart';
 import 'detector.dart';
 
 class TranslatorError implements Exception {
@@ -88,19 +89,15 @@ class Translator {
     return missing;
   }
 
-  /// Terjemahkan satu batch item dengan Gemini. Mengembalikan
+  /// Terjemahkan satu batch item dengan AI ([provider]). Mengembalikan
   /// map id -> teks terjemahan (placeholder sudah dipulihkan).
   static Future<Map<int, String>> translateBatch({
-    required String apiKey,
+    required AiProvider provider,
     required List<DetectedItem> items,
     String fromLang = 'Inggris',
     String toLang = 'Indonesia',
-    String model = defaultModel,
     http.Client? client,
   }) async {
-    if (apiKey.trim().isEmpty) {
-      throw TranslatorError('API key Gemini belum diisi.');
-    }
     if (items.isEmpty) return {};
     final protectedById = <int, ProtectedText>{};
     final lines = items.map((item) {
@@ -117,51 +114,17 @@ Balas HANYA dengan JSON seperti ini, tanpa penjelasan lain:
 
 $lines
 ''';
-    final httpClient = client ?? http.Client();
-    final closeClient = client == null;
+    late final String answer;
     try {
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${apiKey.trim()}',
+      answer = await provider.generateText(
+        prompt,
+        temperature: 0.3,
+        client: client,
       );
-      final response = await httpClient.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'contents': [
-            {
-              'parts': [
-                {'text': prompt},
-              ],
-            },
-          ],
-          'generationConfig': {
-            'temperature': 0.3,
-            'responseMimeType': 'application/json',
-          },
-        }),
-      );
-      if (response.statusCode == 429) {
-        throw TranslatorError(
-          'Kuota gratis Gemini habis (HTTP 429). Coba lagi besok.',
-        );
-      }
-      if (response.statusCode == 404) {
-        throw TranslatorError(
-          'Model Gemini $model tidak ditemukan (HTTP 404). '
-          'Google sudah memensiunkan model ini — update aplikasi '
-          'ke versi terbaru yang memakai model penggantinya.',
-        );
-      }
-      if (response.statusCode != 200) {
-        throw TranslatorError(
-          'Gemini mengembalikan HTTP ${response.statusCode}.',
-        );
-      }
-      final answer = _extractAnswerText(response.body);
-      return parseTranslations(answer, protectedById);
-    } finally {
-      if (closeClient) httpClient.close();
+    } on AiProviderError catch (e) {
+      throw TranslatorError(e.message);
     }
+    return parseTranslations(answer, protectedById);
   }
 
   /// Parse jawaban JSON terjemahan AI -> map id -> teks (token dipulihkan).
@@ -198,24 +161,5 @@ $lines
       }
     }
     return result;
-  }
-
-  static String _extractAnswerText(String body) {
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(body);
-    } on FormatException {
-      throw TranslatorError('Jawaban Gemini tidak bisa dibaca.');
-    }
-    try {
-      final candidates = decoded['candidates'] as List;
-      final content = candidates.first['content'] as Map;
-      final parts = content['parts'] as List;
-      final text = parts.first['text'];
-      if (text is String && text.isNotEmpty) return text;
-    } on Exception {
-      // Jatuh ke error di bawah.
-    }
-    throw TranslatorError('Jawaban Gemini kosong.');
   }
 }

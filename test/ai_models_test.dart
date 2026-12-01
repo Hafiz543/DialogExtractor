@@ -87,4 +87,42 @@ void main() {
       throwsA(isA<AiModelsError>()),
     );
   });
+
+  test('parseOpenAiModels: ambil id dari data, diurutkan', () {
+    final body = jsonEncode({
+      'data': [
+        {'id': 'llama-3.3-70b-versatile'},
+        {'id': 'deepseek-chat'},
+        {'id': 'llama-3.3-70b-versatile'},
+      ],
+    });
+    expect(AiModels.parseOpenAiModels(body), [
+      'deepseek-chat',
+      'llama-3.3-70b-versatile',
+    ]);
+    expect(AiModels.parseOpenAiModels('{}'), isEmpty);
+  });
+
+  test('fetchOpenAiModels dengan mock: Bearer + path /models', () async {
+    final client = MockClient((request) async {
+      expect(request.url.host, 'api.groq.com');
+      expect(request.url.path, '/openai/v1/models');
+      expect(request.headers['Authorization'], 'Bearer GROQ_KEY');
+      return http.Response(
+        jsonEncode({
+          'data': [
+            {'id': 'llama-3.3-70b-versatile'},
+            {'id': 'mixtral-8x7b-32768'},
+          ],
+        }),
+        200,
+      );
+    });
+    final models = await AiModels.fetchOpenAiModels(
+      baseUrl: 'https://api.groq.com/openai/v1/',
+      apiKey: 'GROQ_KEY',
+      client: client,
+    );
+    expect(models, ['llama-3.3-70b-versatile', 'mixtral-8x7b-32768']);
+  });
 }
