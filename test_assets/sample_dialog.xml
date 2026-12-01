@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Spells>
+  <Spell itemID="Thunder">
+    <Name>Thunder</Name>
+    <Meta>Thunder hits 4 tiles in front</Meta>
+  </Spell>
+  <Spell itemID="Frost">
+    <Name>Frost</Name>
+    <Meta>Charge for 0.15s then fire a frostbolt</Meta>
+  </Spell>
+</Spells>

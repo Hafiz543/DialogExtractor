@@ -1,0 +1,5 @@
+Hello, traveler.
+This is a test of the dialog system.
+12345
+image.png
+Goodbye for now.

@@ -1,0 +1,40 @@
+name: game_translator_v2
+description: "Dialog Extractor — deteksi dialog game, pilah dengan AI Gemini, jadi draft, terjemah, lalu export kembali ke lokasi asal."
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # Pilih & simpan file dari HP (Storage Access Framework).
+  # v13 (federated): compileSdk ikut Flutter (36+). v8 dikompilasi ke
+  # android-34 dan ditolak karena flutter_plugin_android_lifecycle
+  # minta compileSdk >= 36.
+  file_picker: ^13.4.1
+  # Bagikan hasil export.
+  share_plus: ^13.3.1
+  # HTTP untuk Gemini REST API.
+  http: ^1.2.2
+  # Parsing XML (Spells.xml dsb).
+  xml: ^6.5.0
+  # Unzip / re-zip paket asset game.
+  archive: ^4.0.7
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  # Simpan API key Gemini hanya di HP (lokal).
+  shared_preferences: ^2.5.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - test_assets/
