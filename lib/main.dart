@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'services/ai_exchange.dart';
+import 'services/ai_models.dart';
 import 'services/ai_sort.dart';
 import 'services/detector.dart';
 import 'services/exporter.dart';
@@ -17,6 +18,7 @@ import 'services/translator.dart';
 import 'services/zip_service.dart';
 
 const String _apiKeyPref = 'gemini_api_key';
+const String _modelPref = 'gemini_model';
 
 String _mimeTypeFor(String fileName) {
   switch (fileName.toLowerCase().split('.').last) {
@@ -90,6 +92,14 @@ class _HomePageState extends State<HomePage> {
   final TextEditingController _keyController = TextEditingController();
   String _apiKey = '';
 
+  // Model Gemini yang dipakai (pilah + terjemah). Bisa diganti user di
+  // Langkah 2: pilih dari daftar, muat daftar dari Google, atau ketik
+  // nama model apa saja. Tersimpan lokal di HP.
+  final TextEditingController _modelController = TextEditingController();
+  String _model = AiModels.defaultModel;
+  List<String> _availableModels = AiModels.presetModels;
+  bool _loadingModels = false;
+
   List<DetectedItem> get _draftItems =>
       _items.where((item) => _dialogIds.contains(item.id)).toList();
 
@@ -99,6 +109,68 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadApiKey();
+    _loadModel();
+  }
+
+  Future<void> _loadModel() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_modelPref) ?? AiModels.defaultModel;
+    if (!mounted) return;
+    setState(() {
+      _model = saved;
+      if (!_availableModels.contains(_model)) {
+        _availableModels = [..._availableModels, _model];
+      }
+    });
+  }
+
+  Future<void> _saveModel(String model) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_modelPref, model);
+    if (!mounted) return;
+    setState(() {
+      _model = model;
+      if (!_availableModels.contains(model)) {
+        _availableModels = [..._availableModels, model];
+      }
+      _status = 'Model Gemini: $model (dipakai buat pilah + terjemah).';
+    });
+  }
+
+  /// Muat daftar model yang bisa dipakai key ini langsung dari Google.
+  Future<void> _loadModelsFromApi() async {
+    if (_apiKey.trim().isEmpty) {
+      setState(() => _error = 'Isi API key Gemini dulu, baru muat daftar model.');
+      return;
+    }
+    setState(() {
+      _loadingModels = true;
+      _error = null;
+    });
+    try {
+      final models = await AiModels.fetchAvailable(apiKey: _apiKey);
+      if (!mounted) return;
+      setState(() {
+        _availableModels = models.isEmpty ? AiModels.presetModels : models;
+        if (!_availableModels.contains(_model)) {
+          _availableModels = [..._availableModels, _model];
+        }
+        _status = '${_availableModels.length} model dimuat dari Google.';
+      });
+    } on AiModelsError catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loadingModels = false);
+    }
+  }
+
+  /// Pakai nama model yang diketik manual (model apa saja).
+  void _useCustomModel() {
+    final custom = _modelController.text.trim();
+    if (custom.isEmpty) return;
+    _modelController.clear();
+    _saveModel(custom);
   }
 
   Future<void> _loadApiKey() async {
@@ -124,6 +196,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _keyController.dispose();
+    _modelController.dispose();
     super.dispose();
   }
 
@@ -210,6 +283,7 @@ class _HomePageState extends State<HomePage> {
       final result = await AiSortService.sortItems(
         apiKey: _apiKey,
         items: _items,
+        model: _model,
         gameHint: hint,
         onProgress: (done, total) {
           if (mounted) setState(() => _progress = done / total);
@@ -354,6 +428,7 @@ class _HomePageState extends State<HomePage> {
         final translated = await Translator.translateBatch(
           apiKey: _apiKey,
           items: batch,
+          model: _model,
         );
         all.addAll(translated);
         if (mounted) setState(() => _progress = end / draft.length);
@@ -580,6 +655,68 @@ class _HomePageState extends State<HomePage> {
                   child: const Text('Pilah dengan AI'),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    // `value` deprecated di Flutter ini; pakai initialValue
+                    // + ValueKey supaya field ikut ke-reset tiap model berubah.
+                    key: ValueKey(_model),
+                    initialValue: _model,
+                    decoration: const InputDecoration(
+                      labelText: 'Model Gemini',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final m in _availableModels)
+                        DropdownMenuItem(value: m, child: Text(m)),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) _saveModel(value);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Muat daftar model dari Google',
+                  onPressed: _loadingModels ? null : _loadModelsFromApi,
+                  icon: _loadingModels
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _modelController,
+                    decoration: const InputDecoration(
+                      labelText: 'Model lain (ketik nama model apa saja)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _useCustomModel,
+                  child: const Text('Pakai'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Model yang sama dipakai juga buat terjemah di Langkah 3. '
+              'Kalau satu model error 404 (dipensiunkan Google), ganti ke '
+              'model lain di sini atau ketik nama model baru.',
+              style: TextStyle(color: Colors.grey),
             ),
             const SizedBox(height: 8),
             const Text(
