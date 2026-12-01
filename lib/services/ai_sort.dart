@@ -43,7 +43,9 @@ class AiSortResult {
 }
 
 class AiSortService {
-  static const String defaultModel = 'gemini-2.5-flash-lite';
+  // Model pengganti gemini-2.5-flash-lite yang dipensiunkan Google
+  // (sejak 24 Nov 2026 panggilannya 404). Pengganti resmi tier lite.
+  static const String defaultModel = 'gemini-3.5-flash-lite';
   static const int defaultBatchSize = 50;
 
   static const String _baseUrl =
@@ -203,6 +205,13 @@ $lines
           throw AiSortError(
             'Kuota gratis Gemini habis untuk hari ini (HTTP 429). '
             'Coba lagi besok, atau lanjut manual tanpa AI.',
+          );
+        }
+        if (response.statusCode == 404) {
+          throw AiSortError(
+            'Model Gemini $model tidak ditemukan (HTTP 404). '
+            'Google sudah memensiunkan model ini — update aplikasi '
+            'ke versi terbaru yang memakai model penggantinya.',
           );
         }
         if (response.statusCode != 200) {

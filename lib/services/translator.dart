@@ -28,7 +28,9 @@ class ProtectedText {
 }
 
 class Translator {
-  static const String defaultModel = 'gemini-2.5-flash-lite';
+  // Model pengganti gemini-2.5-flash-lite yang dipensiunkan Google
+  // (sejak 24 Nov 2026 panggilannya 404). Pengganti resmi tier lite.
+  static const String defaultModel = 'gemini-3.5-flash-lite';
 
   /// Semua pola yang harus dilindungi dari terjemahan.
   static final RegExp _codePattern = RegExp(
@@ -141,6 +143,13 @@ $lines
       if (response.statusCode == 429) {
         throw TranslatorError(
           'Kuota gratis Gemini habis (HTTP 429). Coba lagi besok.',
+        );
+      }
+      if (response.statusCode == 404) {
+        throw TranslatorError(
+          'Model Gemini $model tidak ditemukan (HTTP 404). '
+          'Google sudah memensiunkan model ini — update aplikasi '
+          'ke versi terbaru yang memakai model penggantinya.',
         );
       }
       if (response.statusCode != 200) {
